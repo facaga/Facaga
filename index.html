@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no" />
+  <title>Facaga DDTank</title>
+  <style>
+    html,body{margin:0;height:100%;background:#0f172a;color:#fff;font-family:system-ui;overflow:hidden}
+    canvas{display:block;width:100vw;height:100vh}
+    .hud{position:fixed;left:0;right:0;bottom:0;display:flex;gap:8px;padding:10px;background:rgba(15,23,42,.85);flex-wrap:wrap;align-items:center}
+    button,input{font-size:14px;padding:8px 10px;border-radius:8px;border:1px solid #334155;background:#1e293b;color:#fff}
+    button.fire{background:#dc2626;border-color:#ef4444;font-weight:700}
+    .top{position:fixed;top:8px;left:8px;right:8px;display:flex;justify-content:space-between;pointer-events:none;font-size:13px}
+    .pill{background:rgba(15,23,42,.75);padding:6px 10px;border-radius:999px;border:1px solid #334155}
+  </style>
+</head>
+<body>
+  <div class="top">
+    <div class="pill" id="turnInfo">Sıra: -</div>
+    <div class="pill" id="windInfo">Rüzgar: 0</div>
+  </div>
+  <canvas id="c"></canvas>
+  <div class="hud">
+    <button id="addBot">+ Bot Ekle</button>
+    <label>Açı <input id="angle" type="range" min="0" max="180" value="45"></label>
+    <label>Güç <input id="power" type="range" min="20" max="100" value="70"></label>
+    <button class="fire" id="fire">ATEŞ</button>
+  </div>
+<script>
+const canvas = document.getElementById('c');
+const ctx = canvas.getContext('2d');
+let W, H, terrain = [], wind = 0, turn = 0, proj = null;
+function resize() {
+  W = canvas.width = window.innerWidth;
+  H = canvas.height = window.innerHeight;
+  if (!terrain.length) initTerrain();
+}
+function initTerrain() {
+  terrain = Array.from({length: W}, (_, x) =>
+    H * 0.68 + Math.sin(x * 0.012) * 45 + Math.cos(x * 0.03) * 18
+  );
+}
+const colors = ['#38bdf8','#f97316','#22c55e','#e879f9','#facc15','#fb7185','#34d399','#60a5fa'];
+let players = [
+  {name:'P1', team:0, x:120, hp:100, isBot:false, color:colors[0]},
+  {name:'Bot1', team:1, x:420, hp:100, isBot:true, color:colors[1]},
+  {name:'Bot2', team:1, x:620, hp:100, isBot:true, color:colors[2]}
+];
+function addPlayer(isBot=true) {
+  const i = players.length;
+  players.push({
+    name: isBot ? `Bot${i}` : `P${i+1}`,
+    team: i % 2,
+    x: 80 + ((i * 137) % Math.max(200, W - 160)),
+    hp: 100, isBot, color: colors[i % colors.length]
+  });
+}
+function alive() { return players.filter(p => p.hp > 0); }
+function nextTurn() {
+  const a = alive();
+  if (a.length <= 1) return;
+  wind = +(Math.random() * 16 - 8).toFixed(1);
+  turn = (turn + 1) % players.length;
+  while (players[turn].hp <= 0) turn = (turn + 1) % players.length;
+  updateHud();
+  if (players[turn].isBot) setTimeout(() => shoot(25 + Math.random()*130, 45 + Math.random()*50), 600);
+}
+function shoot(angleDeg, power) {
+  if (proj) return;
+  const p = players[turn];
+  const y = terrain[Math.max(0, Math.min(W-1, Math.floor(p.x)))] - 14;
+  const rad = angleDeg * Math.PI / 180;
+  const spd = power * 0.14;
+  proj = {x:p.x, y, vx:Math.cos(rad)*spd, vy:-Math.sin(rad)*spd};
+}
+function explode(x, y) {
+  const r = 42;
+  for (let i = Math.max(0, Math.floor(x-r)); i < Math.min(W, Math.ceil(x+r)); i++) {
+    const dx = i - x;
+    const dy = Math.sqrt(Math.max(0, r*r - dx*dx));
+    terrain[i] = Math.min(H - 20, Math.max(terrain[i], y + dy));
+  }
+  players.forEach(p => {
+    const py = terrain[Math.max(0, Math.min(W-1, Math.floor(p.x)))] - 10;
+    const d = Math.hypot(p.x - x, py - y);
+    if (d < r + 18) p.hp = Math.max(0, p.hp - Math.round((1 - d/(r+18)) * 45));
+  });
+  proj = null;
+  nextTurn();
+}
+function updateHud() {
+  const p = players[turn];
+  document.getElementById('turnInfo').textContent = `Sıra: ${p.name} (HP:${p.hp}) | Oyuncu: ${alive().length}/${players.length}`;
+  document.getElementById('windInfo').textContent = `Rüzgar: ${wind > 0 ? '+'+wind : wind}`;
+}
+function loop() {
+  ctx.clearRect(0,0,W,H);
+  if (proj) {
+    proj.vx += wind * 0.004;
+    proj.vy += 0.18;
+    proj.x += proj.vx;
+    proj.y += proj.vy;
+    ctx.fillStyle = '#fde047';
+    ctx.beginPath(); ctx.arc(proj.x, proj.y, 5, 0, Math.PI*2); ctx.fill();
+    const ix = Math.floor(proj.x);
+    if (ix < 0 || ix >= W || proj.y > H) { proj = null; nextTurn(); }
+    else if (proj.y >= terrain[ix]) explode(proj.x, proj.y);
+  }
+  ctx.fillStyle = '#15803d';
+  ctx.beginPath(); ctx.moveTo(0, H);
+  for (let x=0; x<W; x++) ctx.lineTo(x, terrain[x]);
+  ctx.lineTo(W, H); ctx.closePath(); ctx.fill();
+  players.forEach((p, idx) => {
+    if (p.hp <= 0) return;
+    const y = terrain[Math.max(0, Math.min(W-1, Math.floor(p.x)))];
+    ctx.fillStyle = p.color;
+    ctx.fillRect(p.x-12, y-14, 24, 14);
+    if (idx === turn) {
+      ctx.strokeStyle = '#fff'; ctx.lineWidth = 2;
+      ctx.strokeRect(p.x-15, y-17, 30, 20);
+    }
+    ctx.fillStyle = '#fff'; ctx.font = '11px system-ui';
+    ctx.fillText(`${p.name} ${p.hp}`, p.x-18, y-22);
+  });
+  requestAnimationFrame(loop);
+}
+document.getElementById('addBot').onclick = () => { addPlayer(true); updateHud(); };
+document.getElementById('fire').onclick = () => {
+  if (players[turn].isBot) return;
+  shoot(+document.getElementById('angle').value, +document.getElementById('power').value);
+};
+window.addEventListener('resize', resize);
+resize(); updateHud(); loop();
+</script>
+</body>
+</html>
